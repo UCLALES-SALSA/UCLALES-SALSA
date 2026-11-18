@@ -749,30 +749,13 @@ contains
   !
   subroutine ae1mm(n1,n2,n3,a,abar)
 
-    use mpi_interface, only : nyg,nxg,double_array_par_sum
-
     integer n1,n2,n3
     real, intent (inout), dimension (n1,n2,n3) :: a(n1,n2,n3)
     real, intent (out), dimension (n1)         :: abar(n1)
 
     integer :: i,j,k
 
-    real(kind=8) :: lavg(n1),gavg(n1)
-
-    ! TR: this used to be for the whole domain ...
-    !call get_avg3(n1,n2,n3,a,abar)
-
-    gavg(:) = 0.
-    do j=3,n3-2
-       do i=3,n2-2
-          do k=1,n1
-             gavg(k)=gavg(k)+a(k,i,j)
-          end do
-       end do
-    end do
-    lavg = gavg
-    call double_array_par_sum(lavg,gavg,n1)
-    abar(:) = real( gavg(:)/real(nyg*nxg) )
+    call get_avg3(n1,n2,n3,a,abar)
 
     do j=1,n3
        do i=1,n2

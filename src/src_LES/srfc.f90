@@ -73,8 +73,9 @@ contains
   !
   SUBROUTINE marine_aero_flux(sst)
     ! Parameters
-    use defs, only: vonk, g
-    use grid, only: nxp, nyp, a_ustar, a_dn, zm, nbins, a_naerot, a_maerot
+    use defs, only: vonk, g, alvl, cp
+    use grid, only: nxp, nyp, a_ustar, a_dn, zm, nbins, a_naerot, a_maerot, &
+                    a_theta, a_temp, a_tt
     use mo_submctl, only: aerobins, in2a, fn2a, &
                     in2b, pi6, iss, ioc, ih2o, rhowa, rhoss, rhooc
     use stat, only: fill_scalar, sflg
@@ -84,7 +85,7 @@ contains
     REAL, INTENT(IN) :: sst     ! Sea surface temperature (K)
     ! Local
     INTEGER :: i, j, k
-    REAL :: usum, zs, dia, rhorho, dia80, omf, omf_max, vdry, u10_bar
+    REAL :: usum, zs, dia, rhorho, dia80, omf, omf_max, vdry, u10_bar, h2o_flx(nxp,nyp)
     REAL :: flx(fn2a+1) ! Production rate for each size bin
     REAL :: dcdt(nxp,nyp,fn2a) ! Particle concentration tendency (#/kg/s)
 
@@ -154,6 +155,9 @@ contains
         ovf(:) = 0.
     endif
 
+    ! Total water flux (kg/kg/s)
+    h2o_flx(:,:)=0.0
+
     ! Particle concentration tendency for each size bin
     dcdt(:,:,:)=0.
     DO k=in2a,fn2a ! Ignore 1a, because there is no sea salt
@@ -192,6 +196,8 @@ contains
             j = (ih2o-1)*nbins + i
             a_maerot(2,:,:,j) = a_maerot(2,:,:,j) + dcdt(:,:,k)* &
                                               & vdry*rhowa*(1.-0.5*(ovf(k)+ovf(k+1)))*7.
+            ! Total water flux
+            h2o_flx(:,:) = h2o_flx(:,:) + dcdt(:,:,k)*vdry*rhowa*(1.-0.5*(ovf(k)+ovf(k+1)))*7.
         endif
         ! .. organic fraction
         if(ioc>0)then
@@ -201,6 +207,9 @@ contains
         endif
 
     ENDDO
+
+    ! Account for changes in ice-liquid water potential temperature due to increased liquid
+    a_tt(2,:,:) = a_tt(2,:,:) - h2o_flx(:,:)*(alvl/cp)*a_theta(2,:,:)/a_temp(2,:,:)
 
     if (sflg) then
         ! Convert dcdt [#/kg/s] to flux [#/m^2/s] and take sum over bins

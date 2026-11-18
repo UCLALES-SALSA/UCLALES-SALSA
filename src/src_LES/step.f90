@@ -173,39 +173,28 @@ contains
         v0(:) = v0(:) - vmean
     ENDIF
 
-    call surface(sst)
-    IF (level > 3 .AND. time >= sea_tspinup) THEN
-        if(ifSeaSpray)then
-          CALL marine_aero_flux(sst)
-        endif
-        if(nvbs_setup>=0 .and. ifSeaVOC) then
-            call marine_gas_flux(sst)
-        elseif (nvbs_setup>=0) THEN
-            CALL srfc_gas_flux()
-        endif
-    END IF
-
-    IF (sflg) CALL les_rate_stats('srfc')
-    call update_sclrs(.TRUE.) ! Update edges for diffusion
-    CALL tend0(.TRUE.)
-
-    call diffuse
-
-    IF (sflg) CALL les_rate_stats('diff')
-    call update_sclrs
-    CALL tend0(.TRUE.)
-
-    call sponge(0)
-
-    call thermo(level)
-
     call forcings(xtime,cntlat,sst)
 
     IF (sflg) CALL les_rate_stats('forc')
+    call update_sclrs
+    CALL tend0(.TRUE.)
+
+    call thermo(level)
 
     IF (level >= 4) THEN
-        call update_sclrs
-        CALL tend0(.TRUE.)
+
+        IF ((ifSeaSpray .OR. nvbs_setup>=0) .AND. time >= sea_tspinup) THEN
+            if(ifSeaSpray) CALL marine_aero_flux(sst)
+            if(nvbs_setup>=0 .and. ifSeaVOC) then
+                call marine_gas_flux(sst)
+            elseif (nvbs_setup>=0) THEN
+                CALL srfc_gas_flux()
+            endif
+            IF (sflg) CALL les_rate_stats('srfc')
+            call update_sclrs
+            CALL tend0(.TRUE.)
+            CALL thermo(level)
+        END IF
 
         CALL run_SALSA(nxp,nyp,nzp,nspt,nbins,ncld,nprc,nice,nsnw, &
                   a_press,a_temp,a_rp,a_rt,a_rsl,a_rsi,a_dn,a_edr, &
@@ -218,8 +207,6 @@ contains
                   sflg, out_mcrp_nout, out_mcrp_list, out_mcrp_data)
 
         IF (sflg) CALL les_rate_stats('mcrp')
-        call update_sclrs
-        CALL tend0(.TRUE.)
 
         ! Some diagnostic tests
         CALL SALSA_diagnostics
@@ -228,12 +215,15 @@ contains
         IF (sflg) CALL mcrp_var_save()
 
         ! Sedimentation (not during spinup)
-        IF (time >= Tspinup) CALL sedim_SALSA
-        IF (sflg) CALL les_rate_stats('sedi')
-    ELSE
-        call update_sclrs
-        CALL tend0(.TRUE.)
+        IF (time >= Tspinup) THEN
+            call update_sclrs
+            CALL tend0(.TRUE.)
+            CALL thermo(level)
 
+            CALL sedim_SALSA
+            IF (sflg) CALL les_rate_stats('sedi')
+        ENDIF
+    ELSE
         CALL micro(level,zrm)
 
         IF (sflg) CALL les_rate_stats('mcrp')
@@ -243,33 +233,42 @@ contains
 
     END IF
 
-    CALL update_sclrs (.TRUE.) ! Update edges for advection
-    call tend0(.TRUE.)
-
-    !-------------------------------------------
-    ! "Advection" timestep
-    CALL fadvect
-
-    IF (sflg) CALL les_rate_stats('advf')
-
-    CALL update_sclrs
-
-    CALL thermo(level)
-
     ! Nudging
      IF (nudge_theta/=0 .OR. nudge_rv/=0 .OR. nudge_u/=0 .OR. &
             nudge_v/=0 .OR. (level>3 .AND. nudge_ccn/=0) ) THEN
 
-        ! Reset tendencies
+        CALL update_sclrs
         call tend0(.TRUE.)
+        CALL thermo(level)
 
         CALL nudging(time)
 
         IF (sflg) CALL les_rate_stats('nudg')
-        CALL update_sclrs
 
-        CALL thermo(level)
     ENDIF
+
+    !-------------------------------------------
+    ! "Advection" timestep
+
+    call sponge(0)
+    call surface(sst)
+
+    call update_sclrs(.TRUE.) ! Update edges for diffusion
+    CALL tend0(.TRUE.)
+    CALL thermo(level)
+
+    call diffuse
+
+    IF (sflg) CALL les_rate_stats('diff')
+    call update_sclrs(.TRUE.) ! Update edges for advection
+    CALL tend0(.TRUE.)
+    call thermo(level)
+
+    CALL fadvect
+
+    IF (sflg) CALL les_rate_stats('advf')
+    CALL update_sclrs
+    CALL thermo(level)
 
     call corlos
 

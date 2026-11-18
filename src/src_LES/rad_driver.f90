@@ -833,9 +833,7 @@ module radiation
     pp(kk) = pres(n1)*(pres(n1-1)/pres(n1))**( (zm(n1)-zt(n1))/(zt(n1-1)-zt(n1)) )
 
     ! 2) Transition region between sounding base pp(nb) and LES top pp(kk)
-    ptop=pres(n1) ! Pressure for ttop and qtop
-    psnd=sqrt(pp(nb)*pp(nb-1)) ! The lowest sounding midpoint for pt(nb-1) and ph(nb-1)
-    if (nt>0) then
+    if (nt>0 .and. nb>0) then
         ! Interpolated logarithmic pressure levels between pp(nb) and pp(kk)
         dp=log(pp(kk)/pp(nb))/REAL(nt+1)
         do k=nb+1,nb+nt
@@ -844,6 +842,8 @@ module radiation
         !
         ! Interpolate temperature and moisture for the mid points based on their values at the
         ! LES model top (ptop, ttop, qtop) and the lowest sounding level (psnd, pt(nb-1), ph(nb-1)).
+        ptop=pres(n1) ! Pressure for ttop and qtop
+        psnd=sqrt(pp(nb)*pp(nb-1)) ! The lowest sounding midpoint for pt(nb-1) and ph(nb-1)
         do k=nb,nb+nt ! include nb
             pmid=sqrt(pp(k)*pp(k+1))
             pt(k)=ttop+(pt(nb-1)-ttop)/log(psnd/ptop)*log(pmid/ptop)
@@ -853,6 +853,8 @@ module radiation
         ! Single mid point between pp(nb) and pp(kk)=pp(nb+1)
         pmid=sqrt(pp(nb)*pp(nb+1))
         ! Interpolate
+        ptop=pres(n1) ! Pressure for ttop and qtop
+        psnd=sqrt(pp(nb)*pp(nb-1)) ! The lowest sounding midpoint for pt(nb-1) and ph(nb-1)
         pt(nb)=ttop+(pt(nb-1)-ttop)/log(psnd/ptop)*log(pmid/ptop)
         ph(nb)=qtop*exp( log(ph(nb-1)/qtop)/log(psnd/ptop)*log(pmid/ptop) )
     endif

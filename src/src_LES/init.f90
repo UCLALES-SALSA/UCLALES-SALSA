@@ -97,7 +97,7 @@ contains
        if (frqanl<timmax+dtlong) call init_anal(time+dtl)
     end if
 
-    if (lsvarflg) call lsvar_init(nzp,zm)
+    if (lsvarflg) call lsvar_init(nzp,zt)
 
     return
   end subroutine initialize

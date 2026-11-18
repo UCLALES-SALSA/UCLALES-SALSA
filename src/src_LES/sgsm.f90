@@ -151,13 +151,6 @@ contains
     call diff_wpt(nzp,nxp,nyp,dn0,dzm,dzt,dyi,dxi,dtlv,ww_sfc,sxy1,a_tmp4     &
          ,a_tmp1,a_wp,a_up,a_wt,sz3)
 
-    call cyclics(nzp,nxp,nyp,a_wt,req)
-    call cyclicc(nzp,nxp,nyp,a_wt,req)
-    call cyclics(nzp,nxp,nyp,a_vt,req)
-    call cyclicc(nzp,nxp,nyp,a_vt,req)
-    call cyclics(nzp,nxp,nyp,a_ut,req)
-    call cyclicc(nzp,nxp,nyp,a_ut,req)
-
     if (sflg) then
        sz1(:)=sz1(:)/float((nxp-4)*(nyp-4))
        sz2(:)=sz2(:)/float((nxp-4)*(nyp-4))
@@ -190,6 +183,8 @@ contains
        if (level<4) then ! SB
           ! Water vapor
           a_tmp3=a_rv
+          call cyclics(nzp,nxp,nyp,a_tmp3,req)
+          call cyclicc(nzp,nxp,nyp,a_tmp3,req)
           call diffsclr(nzp,nxp,nyp,dtl,dxi,dyi,dzm,dzt,dn0,sxy1,sxy2   &
                ,a_tmp3,a_tmp2,a_tmp4,a_tmp1)
           call get_avg3(nzp,nxp,nyp,a_tmp1,sz1)
@@ -197,6 +192,8 @@ contains
        else              ! SALSA
           ! Total water
           a_tmp3=a_rp+a_rc+a_ri
+          call cyclics(nzp,nxp,nyp,a_tmp3,req)
+          call cyclicc(nzp,nxp,nyp,a_tmp3,req)
           call diffsclr(nzp,nxp,nyp,dtl,dxi,dyi,dzm,dzt,dn0,sxy1,sxy2   &
                ,a_tmp3,a_tmp2,a_tmp4,a_tmp1)
           call get_avg3(nzp,nxp,nyp,a_tmp1,sz1)
@@ -209,6 +206,8 @@ contains
        else
           a_tmp3=a_rc ! Aerosol + cloud + rain water
        endif
+       call cyclics(nzp,nxp,nyp,a_tmp3,req)
+       call cyclicc(nzp,nxp,nyp,a_tmp3,req)
        call diffsclr(nzp,nxp,nyp,dtl,dxi,dyi,dzm,dzt,dn0,sxy1,sxy2   &
             ,a_tmp3,a_tmp2,a_tmp4,a_tmp1)
        call get_avg3(nzp,nxp,nyp,a_tmp1,sz1)
@@ -217,6 +216,8 @@ contains
        ! Ice water
        if ((level==0 .and. lev_sb>3) .or. level==5) then
           a_tmp3=a_ri
+          call cyclics(nzp,nxp,nyp,a_tmp3,req)
+          call cyclicc(nzp,nxp,nyp,a_tmp3,req)
           call diffsclr(nzp,nxp,nyp,dtl,dxi,dyi,dzm,dzt,dn0,sxy1,sxy2   &
                ,a_tmp3,a_tmp2,a_tmp4,a_tmp1)
           call get_avg3(nzp,nxp,nyp,a_tmp1,sz1)
