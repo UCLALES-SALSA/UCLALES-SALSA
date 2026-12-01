@@ -40,10 +40,10 @@ LIBFLAGS = -I$(SRC) $(HDF5_INCLUDE) $(NETCDF_INCLUDE)
 # GNU Fortran compiler options
 # -----------------------------
 # This works
-FFLAGS = -O3 -fdefault-real-8
+FFLAGS = -O2 -march=znver5 -fdefault-real-8
 # Debug
-#FFLAGS = -O3 -fdefault-real-8 -fbacktrace -g -fcheck=all -Wall -ffpe-trap=invalid,zero,overflow,denormal
-#FFLAGS = -O3 -fdefault-real-8 -fbacktrace -g -fcheck=all -Wall -ffpe-trap=invalid,zero,overflow
+#FFLAGS = -O2 -march=znver5 -fdefault-real-8 -fbacktrace -g -fcheck=all -Wall -ffpe-trap=invalid,zero,overflow,denormal
+#FFLAGS = -O2 -march=znver5 -fdefault-real-8 -fbacktrace -g -fcheck=all -Wall -ffpe-trap=invalid,zero,overflow
 
 # Note: rfft.f90 needs this (gfortran 10): -fallow-argument-mismatch or -std=legacy
 F77FLAGS=$(FFLAGS) -std=legacy

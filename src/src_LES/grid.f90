@@ -1034,7 +1034,7 @@ contains
        END IF
     end if
 
-    ! Always saved: u, v, w, theta, P, rv
+    ! Always saved: u, v, w, theta, P
     iret = nf90_inq_varid(ncid0, 'u', VarID)
     IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0, VarID, a_up(:,i1:i2,j1:j2)+umean, start=ibeg, count=icnt)
     iret = nf90_inq_varid(ncid0, 'v', VarID)
@@ -1045,8 +1045,6 @@ contains
     IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0, VarID, a_theta(:,i1:i2,j1:j2), start=ibeg, count=icnt)
     iret = nf90_inq_varid(ncid0, 'p', VarID)
     IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0, VarID, a_press(:,i1:i2,j1:j2), start=ibeg, count=icnt)
-    iret = nf90_inq_varid(ncid0, 'rv', VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0, VarID, a_rv(:,i1:i2,j1:j2), start=ibeg, count=icnt)
 
     ! Common variables (optional)
     iret = nf90_inq_varid(ncid0, 'rflx', VarID) ! Total radiative flux
@@ -1078,6 +1076,9 @@ contains
     IF (nv4_user>0)  call an_user_stats()
 
     IF (level < 4) THEN ! Normal operation for levels 1-3
+       ! Water vapor
+       iret = nf90_inq_varid(ncid0, 'rv', VarID)
+       IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0, VarID, a_rv(:,i1:i2,j1:j2), start=ibeg, count=icnt)
        ! Total water
        iret = nf90_inq_varid(ncid0,'q',VarID)
        IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0,VarID,a_rp(:,i1:i2,j1:j2),start=ibeg,count=icnt)
@@ -1109,6 +1110,9 @@ contains
        iret = nf90_inq_varid(ncid0,'nh',VarID)
        IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0,VarID,a_nhp(:,i1:i2,j1:j2),start=ibeg,count=icnt)
     ELSE IF (level >= 4) THEN ! Operation with SALSA
+       ! Water vapor
+       iret = nf90_inq_varid(ncid0, 'rv', VarID)
+       IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0, VarID, a_rp(:,i1:i2,j1:j2), start=ibeg, count=icnt)
 
        ! Total water mixing ratio
        iret = nf90_inq_varid(ncid0,'q',VarID)
