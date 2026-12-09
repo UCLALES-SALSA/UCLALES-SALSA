@@ -636,6 +636,9 @@ contains
     CASE ('frac_od')
        if (itype==0) ncinfo = 'Cloud fraction based on optical depth'
        if (itype==1) ncinfo = '-'
+    CASE ('olr11')
+       if (itype==0) ncinfo = 'TOA longwave up near 11 um'
+       if (itype==1) ncinfo = '-'
     case('rwp_bar','rwp')
        if (itype==0) ncinfo = 'Rain-water path'
        if (itype==1) ncinfo = 'kg/m^2'

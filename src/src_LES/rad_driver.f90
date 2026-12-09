@@ -44,7 +44,7 @@ module radiation
 
   logical, save :: calc_od = .FALSE.  ! Calculate optical depths
   real, allocatable, save :: tau_gas(:,:), tau_cloud(:,:), tau_rain(:,:), &
-       tau_ice(:,:), tau_grp(:,:)
+       tau_ice(:,:), tau_grp(:,:), olr11(:,:)
 
   logical, save     :: first_time = .True.
   real, allocatable, save ::  pp(:), pt(:), ph(:), po(:), pre(:), pde(:), &
@@ -55,16 +55,16 @@ module radiation
 
   contains
 
-    subroutine rad_new_setup(n1,pp0,th0,rt0,zm,zt)
+    subroutine rad_new_setup(n1,pp0,pi0,th0,rt0,zm,zt)
       ! The new radiation setup method: initialize sounding profiles using basic state
       ! properties including pressure, temperature and total water mixing ratio. This
       ! means that the setup will be the same for restarts. This function initializes
       ! also the radiative transfer solver.
       integer, intent(in) :: n1
-      real, intent(in) :: pp0(n1), th0(n1), rt0(n1) ! Basic state p, theta and rt
+      real, intent(in) :: pp0(n1), pi0(n1), th0(n1), rt0(n1) ! Basic state p, pi0, theta and rt
       real, intent(in) :: zm(n1), zt(n1) ! Grid
       real :: ttop, p0(n1), dz, t0(n1)
-      integer :: i
+      integer :: i, npts
       !
       ! Basic state pressure (hPa)
       p0(:) = 0.01*pp0(:)
@@ -83,9 +83,14 @@ module radiation
         !  - Linear region can be set between LES domain and pressure radsounding_pmax (hPa)
         !  - Updates the linear region for each column
         call setup_les_regrid(radsounding,n1,nv1,nv,p0,t0,rt0,zm,zt)
-      ELSE
+      ELSEIF (RadNewSetup) THEN
         ! Works well with the LES model
         call setup_les(radsounding,n1,nv1,nv,p0,ttop,MAX(4e-7,rt0(n1)))
+      ELSE
+        ! The default setup - pressure based on pi0
+        p0(n1) = (p00*(pi0(n1)/cp)**cpr) / 100.
+        p0(n1-1) = (p00*(pi0(n1-1)/cp)**cpr) / 100.
+        call setup(radsounding,n1,npts,nv1,nv,p0)
       ENDIF
       !
       ! Hydrometeor properties set to zero (nothing above LES domain)
@@ -130,21 +135,9 @@ module radiation
       real, dimension (n1+1,n2,n3), intent (inout)      :: afus, afds, afuir, afdir
       real, intent (out)                                :: albedo(n2,n3)
 
-      integer :: kk, k, i, j, npts
-      real    :: ee, u0, xfact, prw, pri, p0(n1), exner(n1), pres(n1)
+      integer :: kk, k, i, j
+      real    :: ee, u0, xfact, prw, pri, exner(n1), pres(n1)
 
-      if (first_time) then
-         p0(n1) = (p00*(pi0(n1)/cp)**cpr) / 100.
-         p0(n1-1) = (p00*(pi0(n1-1)/cp)**cpr) / 100.
-         call setup(radsounding,n1,npts,nv1,nv,p0)
-         first_time = .False.
-         if (allocated(pre))   pre(:) = 0.
-         if (allocated(pde))   pde(:) = 0.
-         if (allocated(piwc)) piwc(:) = 0.
-         if (allocated(prwc)) prwc(:) = 0.
-         if (allocated(plwc)) plwc(:) = 0.
-         if (allocated(pgwc)) pgwc(:) = 0.
-      end if
       !
       ! initialize surface albedo, emissivity and skin temperature.
       !
@@ -292,7 +285,7 @@ module radiation
                 ! Allocate outputs
                 IF (.NOT.ALLOCATED(tau_gas)) THEN
                     ALLOCATE(tau_gas(n2,n3), tau_cloud(n2,n3), tau_rain(n2,n3), &
-                        tau_ice(n2,n3), tau_grp(n2,n3))
+                        tau_ice(n2,n3), tau_grp(n2,n3), olr11(n2,n3))
                     tau_gas=0.; tau_cloud=0.; tau_rain=0.; tau_ice=0.; tau_grp=0.
                 ENDIF
                 !
@@ -304,8 +297,9 @@ module radiation
                 IF (.NOT. present(grp)) pgwc = 0.0
                 !
                 ! Calculations
-                CALL rad_tau (pp, pt, ph, plwc, pre, prwc, piwc, pde, pgwc, &
-                    tau_gas(i,j), tau_cloud(i,j), tau_rain(i,j), tau_ice(i,j), tau_grp(i,j))
+                CALL rad_tau (pp, pt, ph, po, plwc, pre, prwc, piwc, pde, pgwc, &
+                    tau_gas(i,j), tau_cloud(i,j), tau_rain(i,j), tau_ice(i,j), tau_grp(i,j), &
+                    sknt, olr11(i,j))
              ENDIF
 
          end do

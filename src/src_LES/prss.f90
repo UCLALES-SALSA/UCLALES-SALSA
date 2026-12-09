@@ -34,11 +34,11 @@ contains
 !
   subroutine poisson
 
-    use grid, only : nxp, nyp, nzp, dtl, dxi, dyi, dzm, dzt, a_up,       &
-         a_uc, a_ut, a_vp, a_vc, a_vt, a_wp, a_wc, a_wt, a_press, a_pexnr,&
+    use grid, only : nxp, nyp, nzp, dtl, dxi, dyi, dzm, dzt, a_up, a_uc,  &
+         a_ut, a_vp, a_vc, a_vt, a_wp, a_wc, a_wt, umean, vmean, a_pexnr, &
          th00, dn0, wsavex, wsavey
     use stat, only : fill_scalar, sflg
-    use util, only : ae1mm
+    use util, only : ae1mm, velset
 
     complex, allocatable     :: s1(:,:,:)
     real    :: mxdiv, awpbar(nzp)
@@ -57,11 +57,12 @@ contains
 
     call asselin(1)
     call apl_tnd(nzp,nxp,nyp,a_up,a_vp,a_wp,a_ut,a_vt,a_wt,dtl)
+    call velset(nzp,nxp,nyp,a_up,a_vp,a_wp,umean,vmean)
     !
     ! ------
     ! Pressure Solve
     !
-    call poiss(nzp,nxp,nyp,ix,iy,a_up,a_vp,a_wp,a_pexnr,a_press,dn0,th00,dzt &
+    call poiss(nzp,nxp,nyp,ix,iy,a_up,a_vp,a_wp,a_pexnr,dn0,th00,dzt &
          ,dzm,dxi,dyi,dtl,s1,wsavex,wsavey)
     call ae1mm(nzp,nxp,nyp,a_wp,awpbar)
     !
@@ -73,7 +74,8 @@ contains
     ! tke budget include the effects of time filtering
     !
     call asselin(2)
-    call velocity_bcs
+    call velset(nzp,nxp,nyp,a_up,a_vp,a_wp,umean,vmean)
+    call velset(nzp,nxp,nyp,a_uc,a_vc,a_wc,umean,vmean)
 
     if (sflg) then
        call get_diverg(nzp,nxp,nyp,ix,iy,s1,a_up,a_vp,a_wp,dn0,dzt,dxi,dyi,  &
@@ -91,8 +93,6 @@ contains
   !
   subroutine apl_tnd(n1,n2,n3,u,v,w,ut,vt,wt,dtlt)
 
-    use util, only : velset
-
     integer :: n1,n2,n3,i,k,j
     real :: u(n1,n2,n3),v(n1,n2,n3),w(n1,n2,n3)
     real :: ut(n1,n2,n3),vt(n1,n2,n3),wt(n1,n2,n3),dtlt,dt
@@ -109,8 +109,6 @@ contains
        end do
     end do
 
-    call velset(n1,n2,n3,u,v,w)
-
   end subroutine apl_tnd
   !
   ! --------------------------------------------------------------------
@@ -120,13 +118,13 @@ contains
   ! cyclic in x and y.  pp and pc are used as scratch arrays in the
   ! call to trdprs.  pp is filled with its diagnostic value in fll_prs
   !
-  subroutine poiss(n1,n2,n3,ix,iy,u,v,w,pp,pc,dn0,th00,dzt,dzm,dx,dy,  &
+  subroutine poiss(n1,n2,n3,ix,iy,u,v,w,pp,dn0,th00,dzt,dzm,dx,dy,  &
        dtlt,s1,wsvx,wsvy)
 
-    use util, only  : velset, get_fft_twodim
+    use util, only  : get_fft_twodim
 
     integer :: n1,n2,n3,ix,iy
-    real    :: pp(n1,n2,n3),pc(n1,n2,n3),dmy
+    real    :: pp(n1,n2,n3),dmy
     real    :: u(n1,n2,n3),v(n1,n2,n3),w(n1,n2,n3)
     real    :: wsvx(1:),wsvy(1:),dn0(n1),dzt(n1),dzm(n1),dx,dy,dtlt,th00
     complex :: s1(ix,iy,n1)
@@ -138,10 +136,7 @@ contains
 
     call prs_grad(n1,n2,n3,ix,iy,s1,pp,u,v,w,dzm,dx,dy,dtlt)
 
-    call velset(n1,n2,n3,u,v,w)
-
     pp(:,:,:) = pp(:,:,:)/th00
-    pc(:,:,:) = pp(:,:,:)
 
   end subroutine poiss
   !
@@ -195,7 +190,8 @@ contains
   !
   subroutine prs_grad(n1,n2,n3,ix,iy,s1,pp,u,v,w,dz,dx,dy,dt)
 
-    use mpi_interface, only : cyclics,cyclicc
+    use grid, only : dzm
+    use util, only : sclrset
 
     integer, intent (in) :: n1,n2,n3,ix,iy
     real, intent (in)    :: dz(n1),dx,dy,dt
@@ -203,7 +199,7 @@ contains
     real, intent (out)   :: pp(n1,n2,n3)
     complex, intent (in) :: s1(ix,iy,n1)
 
-    integer :: i,j,k,l,m,req(16)
+    integer :: i,j,k,l,m
 
     pp(:,:,:)=0.0
     do k=2,n1-1
@@ -217,8 +213,7 @@ contains
           enddo
        enddo
     enddo
-    call cyclics(n1,n2,n3,pp,req)
-    call cyclicc(n1,n2,n3,pp,req)
+    call sclrset('grad',n1,n2,n3,pp,dzm,doedges=.TRUE.)
 
     do j=1,n3-1
        do i=1,n2-1
@@ -290,7 +285,7 @@ contains
           if (k == n1-1)cf=0.
           do l=1,ix
              ak(l,k)=dzt(k)*dzm(k-1)*af
-             bk(l,k)=s1(l,m,k)
+             bk(l,k)=real(s1(l,m,k))
              ck(l,k)=dzt(k)*dzm(k)*cf
              dk(l,k)=dn0(k)*wv(l,m)-(ak(l,k)+ck(l,k))
           enddo
@@ -417,21 +412,5 @@ contains
     endif
 
   end subroutine predict
-  !
-  !----------------------------------------------------------------------
-  ! Subroutine Velocity_bcs: Applies boundary conditions on veolicities
-  !
-  subroutine velocity_bcs
-
-    use grid, only : a_up,a_vp,a_wp,a_uc,a_vc,a_wc,a_pexnr,a_press,           &
-         nxp, nyp, nzp, dzm
-    use util, only : velset, sclrset
-
-    call velset(nzp,nxp,nyp,a_up,a_vp,a_wp)
-    call velset(nzp,nxp,nyp,a_uc,a_vc,a_wc)
-    call sclrset('grad',nzp,nxp,nyp,a_pexnr,dzm)
-    call sclrset('grad',nzp,nxp,nyp,a_press,dzm)
-
-  end subroutine velocity_bcs
 
 end module prss

@@ -20,7 +20,7 @@
 module forc
 
   use defs, only      : cp
-  use radiation, only : d4stream, calc_od, tau_gas, tau_cloud, tau_rain, tau_ice, tau_grp
+  use radiation, only : d4stream, calc_od, tau_gas, tau_cloud, tau_rain, tau_ice, tau_grp, olr11
   use stat, only : sflg, fill_scalar, fill_scalar_2d
   implicit none
 
@@ -210,6 +210,8 @@ contains
             call fill_scalar_2d(tau_ice,'tau_ice')
             ! Cloud fraction: columns with hydrometeor-only tau>2
             call fill_scalar( COUNT(tau_cloud+tau_ice>2.0)/REAL((nxp-4)*(nyp-4)),'frac_od')
+            ! OLR
+            call fill_scalar_2d(olr11,'olr11  ') ! Gas
        ENDIF
 
        ! Case-dependent large-scale forcing

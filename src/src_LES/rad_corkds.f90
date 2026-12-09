@@ -248,7 +248,7 @@ contains
           call select_gas(gas(n)%name, gas(n)%default_conc, gas(n)%mweight,  &
                pp, ph, po, pq)
           do k = 1, nv
-             tg(k) = tg(k) + (fkga(k)*rad_co2/330e-6 + pq(k)*fkgb(k))*(pp(k+1)-pp(k))
+             tg(k) = tg(k) + (fkga(k)*rad_co2/gas(n)%default_conc + pq(k)*fkgb(k))*(pp(k+1)-pp(k))
           end do
 
        case default

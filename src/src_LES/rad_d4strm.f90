@@ -379,30 +379,37 @@ contains
   ! and 14500 cm^-1, total power=619.6 W/m2). McICA is not used and cos(mu)=1. Other trace
   ! gases than water vapor are excluded.
   !
-  subroutine rad_tau (pp, pt, ph, plwc, pre, prwc, piwc, pde, pgwc, &
-        tau_gas, tau_cloud, tau_rain, tau_ice, tau_grp)
+  subroutine rad_tau (pp, pt, ph, po, plwc, pre, prwc, piwc, pde, pgwc, &
+        tau_gas, tau_cloud, tau_rain, tau_ice, tau_grp, pts, olr11)
 
     real, intent (in)  :: pp (nv1) ! pressure at interfaces
     real, dimension(nv), intent (in)  :: &
          pt,   & ! temperature [K] at mid points
          ph,   & ! humidity mixing ratio in kg/kg
+         po,   & ! ozone mixing ratio
          plwc, & ! cloud liquid water content [g/m^3]
          pre,  & ! effective radius of cloud droplets [microns]
          prwc, & ! rain water content [g/m^3]
          piwc, & ! cloud ice water content [g/m^3]
          pde,  & ! effective diameter of ice particles [microns]
          pgwc    ! graupel water content
+    REAL, INTENT(IN) :: pts
 
-    real, intent (out) :: tau_gas, tau_cloud, tau_rain, tau_ice, tau_grp
+    real, intent (out) :: tau_gas, tau_cloud, tau_rain, tau_ice, tau_grp, olr11
 
-    real, dimension (nv)   :: ti,wi,dz,tauNoGas,wNoGas
-    real, dimension (nv,4) :: www, pfNoGas
-    integer :: ib = 1 ! Use the first solar band
+    real, dimension (nv)   :: ti,wi,dz,tauNoGas,wNoGas,tau,w,fu1,fd1,bf,tg
+    real, dimension (nv,4) :: www, pfNoGas, pf
     REAL :: u0 = 1.   ! Constant u0
+    REAL :: ee = 1.   ! Constant ee
+    INTEGER :: ib, ig, k
 
     if (.not.Initialized) call rad_init
 
     call thicks(pp, pt, ph, dz)
+
+    ! Optical depths
+
+    ib = 1 ! Use the first solar band
 
     ! Rayleigh scattering
     call rayle ( ib, u0, power(solar_bands(ib)), pp, pt, dz, tauNoGas, wNoGas, pfNoGas)
@@ -424,6 +431,47 @@ contains
     ! Graupel
     call cloud_grp(ib,pgwc, dz, ti, wi, www)
     tau_grp=SUM(ti)
+
+
+    ! TOA outgoing LW radiation near 10.8 um (olr11)
+
+    ! 10.8 um = 926 cm-1, so select band 13
+    ib=13-size(solar_bands)
+
+    ! Water vapor continuum optical depth
+    call gascon ( center(ir_bands(ib)), pp, pt, ph, TauNoGas )
+    wNoGas = 0.; pfNoGas  = 0.
+
+    call cloud_water(ib + size(solar_bands), pre, plwc, dz, ti, wi, www)
+    call combineOpticalProperties(TauNoGas, wNoGas, pfNoGas, ti, wi, www)
+
+    call cloud_rain(ib + size(solar_bands), prwc, dz, ti, wi, www)
+    call combineOpticalProperties(TauNoGas, wNoGas, pfNoGas, ti, wi, www)
+
+    call cloud_ice(ib + size(solar_bands), pde, piwc, dz, ti, wi, www)
+    call combineOpticalProperties(TauNoGas, wNoGas, pfNoGas, ti, wi, www)
+
+    call cloud_grp(ib + size(solar_bands), pgwc, dz, ti, wi, www)
+    call combineOpticalProperties(TauNoGas, wNoGas, pfNoGas, ti, wi, www)
+
+    call planck(pt, pts, llimit(ir_bands(ib)), rlimit(ir_bands(ib)), bf)
+
+    olr11 = 0.0
+    do ig = 1, kg(ir_bands(ib))
+        tau = TauNoGas; w = wNoGas; pf = pfNoGas
+        call gases (ir_bands(ib), ig, pp, pt, ph, po, tg )
+        call combineOpticalProperties(tau, w, pf, tg)
+
+        ! Solver expects cumulative optical depth
+        !
+        do k = 2, nv
+           tau(k) = tau(k) + tau(k - 1)
+        end do
+        call qft (.False., ee, 0., 0., bf, tau, w, pf(:, 1), pf(:, 2),      &
+              pf(:, 3), pf(:, 4), fu1, fd1)
+
+        olr11 = olr11 + fu1(1) * gPointWeight(ir_bands(ib), ig)
+    end do
 
   END subroutine rad_tau
   ! ----------------------------------------------------------------------

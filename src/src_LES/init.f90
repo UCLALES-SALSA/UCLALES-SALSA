@@ -36,13 +36,13 @@ contains
   subroutine initialize
 
     use grid, only : level, runtype, isgstyp, iradtyp, filprf, expnme, nzp, nxyzp, zm, zt, &
-                     a_qp, th0, rt0, p0, dtl, write_hist, init_anal, write_anal, dtlong
+                     a_qp, th0, rt0, p0, pi0, dtl, write_hist, init_anal, write_anal, dtlong
     use step, only : timmax, time, anl_start, frqanl, nudging, lsvarflg
     use stat, only : init_stat
     use sgsm, only : tkeinit
     use mpi_interface, only : appl_abort, myid
     use thrm, only : thermo
-    USE radiation, ONLY : RadNewSetup, rad_new_setup
+    USE radiation, ONLY : rad_new_setup
     use modcross, only : lcross, initcross, triggercross
     USE lsvar, ONLY : lsvar_init
 
@@ -81,7 +81,7 @@ contains
     end if ! runtype
 
     ! New setup for the Fu-Liou radiation
-    IF (RadNewSetup .AND. iradtyp==3) CALL rad_new_setup(nzp,p0,th0,rt0,zm,zt)
+    IF (iradtyp==3) CALL rad_new_setup(nzp,p0,pi0,th0,rt0,zm,zt)
 
     call sponge_init
     call init_stat(time,filprf,expnme,nzp)

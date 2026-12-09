@@ -209,7 +209,11 @@ contains
     ENDDO
 
     ! Account for changes in ice-liquid water potential temperature due to increased liquid
-    a_tt(2,:,:) = a_tt(2,:,:) - h2o_flx(:,:)*(alvl/cp)*a_theta(2,:,:)/a_temp(2,:,:)
+    DO j=3,nyp-2
+        DO i=3,nxp-2
+            a_tt(2,i,j) = a_tt(2,i,j) - h2o_flx(i,j)*(alvl/cp)*a_theta(2,i,j)/a_temp(2,i,j)
+        ENDDO
+    ENDDO
 
     if (sflg) then
         ! Convert dcdt [#/kg/s] to flux [#/m^2/s] and take sum over bins

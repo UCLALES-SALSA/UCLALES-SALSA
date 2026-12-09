@@ -78,10 +78,11 @@ contains
   ! ----------------------------------------------------------------------
   ! VELSET:  Sets boundary conditions for velocity
   !
-  subroutine velset(n1,n2,n3,u,v,w)
+  subroutine velset(n1,n2,n3,u,v,w,umn,vmn)
 
     integer, intent(in) :: n1,n2,n3
     real, intent(inout) :: u(n1,n2,n3),v(n1,n2,n3),w(n1,n2,n3)
+    real, intent(in) :: umn,vmn
 
     integer :: i, j,req(16)
 
@@ -102,10 +103,13 @@ contains
     if (noslip) then
        do j=1,n3
           do i=1,n2
-             u(1,i,j)  = -u(2,i,j)
-             u(n1,i,j) = -u(n1-1,i,j)
-             v(1,i,j)  = -v(2,i,j)
-             v(n1,i,j) = -v(n1-1,i,j)
+             ! Surface: no slip
+             !  u(1,i,j)+umn=-(u(2,i,j)+umn) => u(1,i,j)=u(2,i,j)-2*umn
+             u(1,i,j)  = -u(2,i,j)-2.0*umn
+             ! Top: constant
+             u(n1,i,j) = u(n1-1,i,j)
+             v(1,i,j)  = -v(2,i,j)-2.0*vmn
+             v(n1,i,j) = v(n1-1,i,j)
           end do
        end do
     else
