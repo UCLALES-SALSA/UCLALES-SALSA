@@ -25,8 +25,8 @@ module mpi_interface
   !
   !    nxg = nxpg-4
   !    nyg = nypg-4
-  !    xcomm, commxid - communicator for x side processors and rank wrt it
-  !    ycomm, commyid - communicator for y side processors and rank wrt it
+  !    xcomm - communicator for x side processors
+  !    ycomm - communicator for y side processors
   !    nxnzp = nx*nzp
   !    nynzp = ny*nzp
   !    wrxid, wryid, nxprocs,nyprocs: (wrxid,wryid)=myid in 
@@ -34,7 +34,7 @@ module mpi_interface
   !
 
   integer :: myid, pecount, nxpg, nypg, nxg, nyg, nxny, MY_SIZE, MY_CMPLX
-  integer :: xcomm, ycomm,commxid,commyid
+  integer :: xcomm, ycomm
   integer :: nxnzp,nynzp
   integer :: wrxid, wryid, nxprocs, nyprocs
   integer, allocatable, dimension(:) :: xoffset, yoffset
@@ -45,6 +45,9 @@ module mpi_interface
        ydisp,xcount,ycount
 
   integer :: xstride,ystride,xystride
+
+  ! Parallel IO
+  INTEGER :: my_comm, my_mpi_info, xof, yof
 
 contains
   !
@@ -231,9 +234,6 @@ contains
          ygroup,ierror)
     call mpi_comm_create(mpi_comm_world, ygroup,ycomm,ierror)
 
-    call mpi_comm_rank(xcomm,commxid,ierror)
-    call mpi_comm_rank(ycomm,commyid,ierror)
-
     !
     ! there are two boundary points in each direction
     !
@@ -275,7 +275,15 @@ contains
     enddo
     if (wryid<mody) nyp = nyp + 1
 
+    ! Current PU
+    xof=xoffset(wrxid)
+    yof=yoffset(wryid)
+
     nxny = (nxp-4)*(nyp-4)
+
+    ! Parallel IO
+    my_comm=MPI_COMM_WORLD
+    my_mpi_info=MPI_INFO_NULL
 
     if (nxpg > 5 .and. nxp == 5) then
        print *, 'ABORTING: Subdomain too finely discretized in x', nxpg, nxp
@@ -635,7 +643,7 @@ contains
     allocate( garr(n1,nxpg,nypg) )
     call random_number(garr)
     ! Local random array
-    arr(:,1:n2,1:n3) = garr(:,xoffset(wrxid)+1:xoffset(wrxid)+n2,yoffset(wryid)+1:yoffset(wryid)+n3)
+    arr(:,1:n2,1:n3) = garr(:,xof+1:xof+n2,yof+1:yof+n3)
     deallocate( garr )
   end subroutine get_rand_arr
 

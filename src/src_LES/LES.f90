@@ -104,7 +104,7 @@ contains
          nudge_v, nudge_v_time, nudge_v_zmin, nudge_v_zmax, nudge_v_tau,  &
          nudge_ccn, nudge_ccn_time, nudge_ccn_zmin, nudge_ccn_zmax, nudge_ccn_tau, &
          no_b_bins, no_prog_cld, no_prog_prc, no_prog_ice, no_prog_snw, &
-         anl_include, anl_exclude, out_an_list, &
+         anl_include, anl_exclude, out_an_list, parallel, defl_level, &
          user_an_list, ifSeaSpray, ifSeaVOC, sea_tspinup,   &
          zrand, zrndamp, zrndampq, zrandnorm, zrandopt
     use init, only : us, vs, ts, rts, ps, hs, ipsflg, itsflg,iseed, hfilin, sound_in_file
@@ -145,6 +145,7 @@ contains
          crossvars,                 & ! list of variables
          lxy, lxz, lyz,             & ! flags for x-y, x-z and y-z cross sections
          zcross, ycross, xcross,    & ! fixed coordinate(s) for cross sections
+         parallel, defl_level,      & ! Parallel IO for analysis, cross section and column outputs, and optional compression
          iradtyp, strtim ,          & ! radiation type flag
          isfctyp, ubmin  , zrough , & ! surface parameterization type
          zrough_t,                  & ! temperature roughness height

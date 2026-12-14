@@ -233,7 +233,7 @@ contains
   !
   subroutine trdprs(n1,ix,iy,s1,dn0,dzt,dzm,dx,dy)
 
-    use mpi_interface, only : yoffset, nypg, xoffset, wrxid, wryid, nxpg
+    use mpi_interface, only : yof, nypg, wryid, xof, nxpg, wrxid
     use util, only          : tridiff
 
     integer, intent (in)    :: n1,ix,iy
@@ -245,13 +245,9 @@ contains
 
     integer :: k,l,m
     real    :: fctl,fctm,xl,xm,af,cf
-    integer :: xof, yof
 
     fctl=2.*pi/float(nxpg-4)
     fctm=2.*pi/float(nypg-4)
-
-    xof=xoffset(wrxid)
-    yof=yoffset(wryid)
 
     do l=1,ix
           if(l+xof .le. int((nxpg-4)/2)+1) then

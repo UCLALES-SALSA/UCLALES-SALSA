@@ -250,23 +250,20 @@ contains
     !-------------------------------------------
     ! "Advection" timestep
 
-    call sponge(0)
+    call sponge
     call surface(sst)
 
-    call update_sclrs(.TRUE.) ! Update edges for diffusion
+    call update_sclrs(.TRUE.) ! Update edges for diffusion and advection
     CALL tend0(.TRUE.)
     CALL thermo(level)
 
     call diffuse
 
     IF (sflg) CALL les_rate_stats('diff')
-    call update_sclrs(.TRUE.) ! Update edges for advection
-    CALL tend0(.TRUE.)
-    call thermo(level)
 
     CALL fadvect
 
-    IF (sflg) CALL les_rate_stats('advf')
+    IF (sflg) CALL les_rate_stats('advt')
     CALL update_sclrs
     CALL thermo(level)
 
@@ -275,8 +272,6 @@ contains
     call ladvect
 
     call buoyancy
-
-    call sponge(1)
 
     call poisson
 
@@ -685,13 +680,11 @@ contains
 ! and newtonian damping of thermal term the damping is accumulated with the
 ! other tendencies
 !
-  subroutine sponge (isponge)
+  subroutine sponge
 
     use grid, only : u0, v0, a_up, a_vp, a_wp, a_tp, a_ut, a_vt, a_wt, a_tt,&
          nfpt, spng_tfct, spng_wfct, nzp, nxp, nyp, th0, th00, spongeinit
     use util, only : get_pustat_vector
-
-    integer, intent (in) :: isponge
 
     integer :: i, j, k, kk
     real :: tbar(nfpt),ubar(nfpt),vbar(nfpt), fact
@@ -702,14 +695,10 @@ contains
           do i=3,nxp-2
              do k=nzp-nfpt,nzp-1
                 kk = k+1-(nzp-nfpt)
-                if (isponge == 0) then
-                   a_tt(k,i,j)=a_tt(k,i,j) - spng_tfct(kk)*                   &
-                        (a_tp(k,i,j)-th0(k)+th00)
-                else
-                   a_ut(k,i,j)=a_ut(k,i,j) - spng_tfct(kk)*(a_up(k,i,j)-u0(k))
-                   a_vt(k,i,j)=a_vt(k,i,j) - spng_tfct(kk)*(a_vp(k,i,j)-v0(k))
-                   a_wt(k,i,j)=a_wt(k,i,j) - spng_wfct(kk)*(a_wp(k,i,j))
-                end if
+                a_tt(k,i,j)=a_tt(k,i,j) - spng_tfct(kk)*(a_tp(k,i,j)-th0(k)+th00)
+                a_ut(k,i,j)=a_ut(k,i,j) - spng_tfct(kk)*(a_up(k,i,j)-u0(k))
+                a_vt(k,i,j)=a_vt(k,i,j) - spng_tfct(kk)*(a_vp(k,i,j)-v0(k))
+                a_wt(k,i,j)=a_wt(k,i,j) - spng_wfct(kk)*(a_wp(k,i,j))
              end do
           end do
        end do
@@ -730,13 +719,10 @@ contains
           do i=3,nxp-2
              do k=nzp-nfpt,nzp-1
                 kk = k+1-(nzp-nfpt)
-                if (isponge == 0) then
-                   a_tt(k,i,j)=a_tt(k,i,j) - spng_tfct(kk)*(a_tp(k,i,j)-tbar(kk))
-                else
-                   a_ut(k,i,j)=a_ut(k,i,j) - spng_tfct(kk)*(a_up(k,i,j)-ubar(kk))
-                   a_vt(k,i,j)=a_vt(k,i,j) - spng_tfct(kk)*(a_vp(k,i,j)-vbar(kk))
-                   a_wt(k,i,j)=a_wt(k,i,j) - spng_wfct(kk)*(a_wp(k,i,j))
-                end if
+                a_tt(k,i,j)=a_tt(k,i,j) - spng_tfct(kk)*(a_tp(k,i,j)-tbar(kk))
+                a_ut(k,i,j)=a_ut(k,i,j) - spng_tfct(kk)*(a_up(k,i,j)-ubar(kk))
+                a_vt(k,i,j)=a_vt(k,i,j) - spng_tfct(kk)*(a_vp(k,i,j)-vbar(kk))
+                a_wt(k,i,j)=a_wt(k,i,j) - spng_wfct(kk)*(a_wp(k,i,j))
              end do
           end do
        end do

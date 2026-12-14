@@ -20,7 +20,7 @@
 !
 module stat
 
-  use grid, only : level, lev_sb, maxn_list
+  use grid, only : level, lev_sb, maxn_list, parallel, defl_level
   use util, only : get_avg3, get_cor3, get_var3, get_avg_ts, get_avg2dh, get_3rd3, &
                    HistDistr, get_zi_dmax, get_max_val, get_pustat_scalar, get_pustat_vector, &
                    HistDistr_1d, HistDistr_3d
@@ -188,6 +188,9 @@ module stat
   REAL :: wbinlim(101)=-1e10
   INTEGER :: nwbins = 0
 
+  ! Saving column statistics
+  INTEGER :: ibeg(3), icnt(3)
+
   public :: sflg, ssam_intvl, savg_intvl, statistics, init_stat, write_ps,   &
        updtst, close_stat, fill_scalar, fill_scalar_2d, calc_user_data, &
        tke_sgs, sgsflxs, comp_tke, SALSA_precip_stats, csflg, cs_start, cswrite, &
@@ -209,7 +212,7 @@ contains
         no_b_bins, no_prog_prc, no_prog_ice, no_prog_snw, &
         sed_aero, sed_cloud, sed_precp, sed_ice, out_an_list, nv4_proc, &
         out_an_data, user_an_list, nv4_user, ifSeaSpray, ifSeaVOC
-    use mpi_interface, only : myid
+    use mpi_interface, only : myid, nxg, nyg
     use mo_submctl, only : fn1a,fn2a,fnp2a,nout_cld,nout_ice,zspec
 
     character (len=80), intent (in) :: filprf, expnme
@@ -226,6 +229,7 @@ contains
     LOGICAL :: s1_rem_bool(5*nspt)
     LOGICAL :: s2_CldHist_bool(nv2_hist), s2_IceHist_bool(nv2_hist)
     LOGICAL :: tmp_bool(100)
+    LOGICAL :: pnetcdf=.FALSE.
 
     ! SALSA dimensions
     INTEGER, PARAMETER :: nv2_ndims = 6
@@ -539,7 +543,7 @@ contains
     if (myid == 0) THEN
         fname =  trim(filprf)//'.ts'
         print "(//' ',49('-')/,' ',/,'  Initializing: ',A26,'  N=',I3)",trim(fname),COUNT(s1bool)
-        call open_nc( fname, expnme, time, ncid1, nrec1, par=.FALSE.)
+        call open_nc( fname, expnme, time, ncid1, nrec1, pnetcdf)
         call define_nc( ncid1, nrec1, COUNT(s1bool), PACK(s1Total,s1bool), nwhist=nwbins)
         print *, '   ...starting record: ', nrec1
     ENDIF
@@ -547,7 +551,7 @@ contains
     if (myid == 0) then
         fname =  trim(filprf)//'.ps'
         print "(//' ',49('-')/,' ',/,'  Initializing: ',A26,'  N=',I3)",trim(fname),COUNT(s2bool)
-        call open_nc( fname, expnme, time, ncid2, nrec2, par=.FALSE.)
+        call open_nc( fname, expnme, time, ncid2, nrec2, pnetcdf)
         IF (level<4) THEN
             call define_nc( ncid2, nrec2, COUNT(s2bool), PACK(s2Total,s2bool), n1=nzp, nwhist=nwbins)
         ELSEIF (level<5) THEN
@@ -627,8 +631,12 @@ contains
         fname =  trim(filprf)//'.cs'
         if(myid == 0) print                                                  &
             "(//' ',49('-')/,' ',/,'  Initializing: ',A26,'  N=',I3)",trim(fname),COUNT(s1bool)
-        call open_nc( fname, expnme, time, ncid3, nrec3)
-        call define_nc( ncid3, nrec3, COUNT(s1bool), PACK(s1Total,s1bool), n2=nxp-4, n3=nyp-4)
+        call open_nc( fname, expnme, time, ncid3, nrec3, parallel)
+        if (parallel) then
+            call define_nc( ncid3, nrec3, COUNT(s1bool), PACK(s1Total,s1bool), n2=nxg, n3=nyg, defl=defl_level)
+        else
+            call define_nc( ncid3, nrec3, COUNT(s1bool), PACK(s1Total,s1bool), n2=nxp-4, n3=nyp-4)
+        endif
         if (myid == 0) print *, '   ...starting record: ', nrec3
     ENDIF
 
@@ -874,6 +882,7 @@ contains
   subroutine set_cs_warm(n1,n2,n3,rc,nc,rp,np,th,w,crate,rrate,dn,zt,dzm)
 
     use grid, only : meanRadius
+    use mpi_interface, only : xof, yof
 
     integer, intent(in) :: n1,n2,n3
     real, intent(in)    :: rc(n1,n2,n3),nc(n1,n2,n3),rp(n1,n2,n3),np(n1,n2,n3),th(n1,n2,n3)
@@ -925,47 +934,55 @@ contains
 
     ! Save the data
 
+    icnt = (/n2-4, n3-4, 1/)
+    if  (parallel) then
+        ! Parallel access
+        ibeg = (/1+xof, 1+yof, nrec3/)
+    else
+        ibeg = (/1, 1, nrec3/)
+    endif
+
     iret = nf90_inq_varid(ncid3,'zb',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, zb(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, zb(3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
     iret = nf90_inq_varid(ncid3,'zc',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, zc(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, zc(3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
     iret = nf90_inq_varid(ncid3,'zi1',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, th1(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, th1(3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
     iret = nf90_inq_varid(ncid3,'wbase',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, wbase(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, wbase(3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
     iret = nf90_inq_varid(ncid3,'prcp_bc',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, prcp_bc(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, prcp_bc(3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
     iret = nf90_inq_varid(ncid3,'prcc_bc',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, prcc_bc(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, prcc_bc(3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
     iret = nf90_inq_varid(ncid3,'lmax',VarID)
     IF (iret==NF90_NOERR) THEN
         a=MAXVAL(rc,DIM=1)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
 
     iret = nf90_inq_varid(ncid3,'wmax',VarID)
     IF (iret==NF90_NOERR) THEN
         a=MAXVAL(w,DIM=1)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
 
     iret = nf90_inq_varid(ncid3,'wmin',VarID)
     IF (iret==NF90_NOERR) THEN
         a=MINVAL(w,DIM=1)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
 
     ! Liquid water path
     iret = nf90_inq_varid(ncid3,'lwp',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL get_avg_cs(n1,n2,n3,rc,a,dens=dn)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Radius, conditional average
     iret = nf90_inq_varid(ncid3,'Rc_ic',VarID)
@@ -977,29 +994,29 @@ contains
             CALL getSBradius(n1,n2,n3,nc,rc,-1,a1)
         ENDIF
         CALL get_avg_cs(n1,n2,n3,a1,a,cond=cloudmask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Number concentration, conditional average
     iret = nf90_inq_varid(ncid3,'Nc_ic',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL get_avg_cs(n1,n2,n3,nc,a,cond=cloudmask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Total number of cloudy grid cells
     iret = nf90_inq_varid(ncid3,'nccnt',VarID)
     IF (iret==NF90_NOERR) THEN
         a(:,:)=COUNT( cloudmask, DIM=1 )
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Surface precipitation rate
     iret = nf90_inq_varid(ncid3,'cprcp',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, crate(2,3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, crate(2,3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
     ! Rain water path
     iret = nf90_inq_varid(ncid3,'rwp',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL get_avg_cs(n1,n2,n3,rp,a,dens=dn)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Radius, conditional average
     iret = nf90_inq_varid(ncid3,'Rr_ir',VarID)
@@ -1011,23 +1028,23 @@ contains
             CALL getSBradius(n1,n2,n3,np,rp,0,a1)
         ENDIF
         CALL get_avg_cs(n1,n2,n3,a1,a,cond=rainmask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Number concentration, conditional average
     iret = nf90_inq_varid(ncid3,'Nr_ir',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL get_avg_cs(n1,n2,n3,np,a,cond=rainmask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Total number of rainy grid cells
     iret = nf90_inq_varid(ncid3,'nrcnt',VarID)
     IF (iret==NF90_NOERR) THEN
         a(:,:)=COUNT( rainmask, DIM=1 )
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Surface precipitation rate
     iret = nf90_inq_varid(ncid3,'rprcp',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, rrate(2,3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, rrate(2,3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
   end subroutine set_cs_warm
 
@@ -1044,7 +1061,7 @@ contains
     IF (iret==NF90_NOERR) THEN
         a1(:,:,:) = SUM(a_micep(:,:,:,1:nice),DIM=4)
         CALL get_avg_cs(n1,n2,n3,a1,a,dens=a_dn)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Radius, conditional average
     iret = nf90_inq_varid(ncid3,'Ri_ii',VarID)
@@ -1052,7 +1069,7 @@ contains
         CALL meanRadius('ice','ab',a1)
         a=-999.
         CALL get_avg_cs(n1,n2,n3,a1,a,cond=icemask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Number concentration, conditional average
     iret = nf90_inq_varid(ncid3,'Ni_ii',VarID)
@@ -1060,24 +1077,24 @@ contains
         CALL bulkNumc('ice','ab',a1)
         a=-999.
         CALL get_avg_cs(n1,n2,n3,a1,a,cond=icemask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Total number of icy grid cells
     iret = nf90_inq_varid(ncid3,'nicnt',VarID)
     IF (iret==NF90_NOERR) THEN
         a(:,:)=COUNT( icemask, DIM=1 )
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Surface precipitation rate
     iret = nf90_inq_varid(ncid3,'iprcp',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, icein(2,3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, icein(2,3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
     ! The same for snow
     iret = nf90_inq_varid(ncid3,'swp',VarID)
     IF (iret==NF90_NOERR) THEN
         a1(:,:,:) = SUM(a_msnowp(:,:,:,1:nsnw),DIM=4)
         CALL get_avg_cs(n1,n2,n3,a1,a,dens=a_dn)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Radius
     iret = nf90_inq_varid(ncid3,'Rs_is',VarID)
@@ -1085,7 +1102,7 @@ contains
         CALL meanRadius('snow','ab',a1)
         a=-999.
         CALL get_avg_cs(n1,n2,n3,a1,a,cond=snowmask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Number concentration
     iret = nf90_inq_varid(ncid3,'Ns_is',VarID)
@@ -1093,17 +1110,17 @@ contains
         CALL bulkNumc('snow','ab',a1)
         a=-999.
         CALL get_avg_cs(n1,n2,n3,a1,a,cond=snowmask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Total number
     iret = nf90_inq_varid(ncid3,'nscnt',VarID)
     IF (iret==NF90_NOERR) THEN
         a(:,:)=COUNT( snowmask, DIM=1 )
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Surface precipitation rate
     iret = nf90_inq_varid(ncid3,'sprcp',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, snowin(2,3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, snowin(2,3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
   end subroutine set_cs_lvl5
 
@@ -1120,7 +1137,7 @@ contains
     iret = nf90_inq_varid(ncid3,'iwp',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL get_avg_cs(n1,n2,n3,a_rip,a,dens=a_dn)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Mask for number concentration and radius
     mask = (a_nip > ni_min .OR. a_rip > ri_min)
@@ -1129,101 +1146,101 @@ contains
     IF (iret==NF90_NOERR) THEN
         CALL getSBradius(n1,n2,n3,a_nip,a_rip,1,a1)
         CALL get_avg_cs(n1,n2,n3,a1,a,cond=mask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Number concentration, conditional average
     iret = nf90_inq_varid(ncid3,'Ni_ii',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL get_avg_cs(n1,n2,n3,a_nip,a,cond=mask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Total number of icy grid cells
     iret = nf90_inq_varid(ncid3,'nicnt',VarID)
     IF (iret==NF90_NOERR) THEN
         a(:,:)=COUNT( mask, DIM=1 )
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     ! Surface precipitation rate
     iret = nf90_inq_varid(ncid3,'iprcp',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, icein(2,3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, icein(2,3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
     ! The same for snow
     iret = nf90_inq_varid(ncid3,'swp',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL get_avg_cs(n1,n2,n3,a_rsp,a,dens=a_dn)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     mask = (a_nsp > ni_min .OR. a_rsp > ri_min)
     iret = nf90_inq_varid(ncid3,'Rs_is',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL getSBradius(n1,n2,n3,a_nsp,a_rsp,2,a1)
         CALL get_avg_cs(n1,n2,n3,a1,a,cond=mask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     iret = nf90_inq_varid(ncid3,'Ns_is',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL get_avg_cs(n1,n2,n3,a_nsp,a,cond=mask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     iret = nf90_inq_varid(ncid3,'nscnt',VarID)
     IF (iret==NF90_NOERR) THEN
         a(:,:)=COUNT( mask, DIM=1 )
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     iret = nf90_inq_varid(ncid3,'sprcp',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, snowin(2,3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, snowin(2,3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
     ! The same for graupel
     iret = nf90_inq_varid(ncid3,'gwp',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL get_avg_cs(n1,n2,n3,a_rgp,a,dens=a_dn)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     mask = (a_ngp > ni_min .OR. a_rgp > ri_min)
     iret = nf90_inq_varid(ncid3,'Rg_ig',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL getSBradius(n1,n2,n3,a_ngp,a_rgp,3,a1)
         CALL get_avg_cs(n1,n2,n3,a1,a,cond=mask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     iret = nf90_inq_varid(ncid3,'Ng_ig',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL get_avg_cs(n1,n2,n3,a_ngp,a,cond=mask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     iret = nf90_inq_varid(ncid3,'ngcnt',VarID)
     IF (iret==NF90_NOERR) THEN
         a(:,:)=COUNT( mask, DIM=1 )
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     iret = nf90_inq_varid(ncid3,'gprcp',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, grin(2,3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, grin(2,3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
     ! The same for hail
     iret = nf90_inq_varid(ncid3,'hwp',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL get_avg_cs(n1,n2,n3,a_rhp,a,dens=a_dn)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     mask = (a_nhp > ni_min .OR. a_rhp > ri_min)
     iret = nf90_inq_varid(ncid3,'Rh_ih',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL getSBradius(n1,n2,n3,a_nhp,a_rhp,4,a1)
         CALL get_avg_cs(n1,n2,n3,a1,a,cond=mask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     iret = nf90_inq_varid(ncid3,'Nh_ih',VarID)
     IF (iret==NF90_NOERR) THEN
         CALL get_avg_cs(n1,n2,n3,a_nhp,a,cond=mask)
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     iret = nf90_inq_varid(ncid3,'nhcnt',VarID)
     IF (iret==NF90_NOERR) THEN
         a(:,:)=COUNT( mask, DIM=1 )
-        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, a(3:n2-2,3:n3-2), start=ibeg, count=icnt)
     ENDIF
     iret = nf90_inq_varid(ncid3,'hprcp',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, hailin(2,3:n2-2,3:n3-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, hailin(2,3:n2-2,3:n3-2), start=ibeg, count=icnt)
 
   END SUBROUTINE set_cs_ice
 
@@ -1296,7 +1313,7 @@ contains
             ENDIF
         END SELECT
         ! Save
-        iret = nf90_put_var(ncid3, VarID, output(3:nxp-2,3:nyp-2), start=(/1,1,nrec3/))
+        iret = nf90_put_var(ncid3, VarID, output(3:nxp-2,3:nyp-2), start=ibeg, count=icnt)
     ENDDO
   end subroutine cs_user_stats
 
@@ -1312,33 +1329,35 @@ contains
     ! Coordinates
     if (nrec3 == 1) then
        iret = nf90_inq_varid(ncid3, 'xt', VarID)
-       iret = nf90_put_var(ncid3, VarID, xt(3:nxp-2), start = (/nrec3/))
+       iret = nf90_put_var(ncid3, VarID, xt(3:nxp-2), start=(/ibeg(1)/), count=(/icnt(1)/))
        iret = nf90_inq_varid(ncid3, 'yt', VarID)
-       iret = nf90_put_var(ncid3, VarID, yt(3:nyp-2), start = (/nrec3/))
+       iret = nf90_put_var(ncid3, VarID, yt(3:nyp-2), start=(/ibeg(2)/), count=(/icnt(2)/))
        iret = nf90_inq_varid(ncid3, 'xm', VarID)
-       IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, xm(3:nxp-2), start = (/nrec3/))
+       IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, xm(3:nxp-2), start=(/ibeg(1)/), count=(/icnt(1)/))
        iret = nf90_inq_varid(ncid3, 'ym', VarID)
-       IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, ym(3:nyp-2), start = (/nrec3/))
+       IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, ym(3:nyp-2), start=(/ibeg(2)/), count=(/icnt(1)/))
     END IF
 
     ! Time
-    iret = nf90_inq_varid(ncid3,'time',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, time, start=(/nrec3/))
+    IF (.not. parallel .or. (parallel .and. myid==0)) THEN
+        iret = nf90_inq_varid(ncid3,'time',VarID)
+        IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, time, start=(/nrec3/))
+    ENDIF
 
     ! Albedo
     iret = nf90_inq_varid(ncid3,'albedo',VarID)
-    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, albedo(3:nxp-2,3:nyp-2), start=(/1,1,nrec3/))
+    IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, albedo(3:nxp-2,3:nyp-2), start=ibeg, count=icnt)
 
     ! Level 4 and 5 removal/precipitation statistics (variable names are the same as those for ts)
     DO i = 1,nv1_rem
         iret = nf90_inq_varid(ncid3,s1_rem(i),VarID)
-        IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, scs_rm(3:nxp-2,3:nyp-2,i), start=(/1,1,nrec3/))
+        IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, scs_rm(3:nxp-2,3:nyp-2,i), start=ibeg, count=icnt)
     ENDDO
 
     ! User-selected process rate outputs
     DO i = 1,nv3_proc
         iret = nf90_inq_varid(ncid3,out_cs_list(i),VarID)
-        IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, out_cs_data(3:nxp-2,3:nyp-2,i), start=(/1,1,nrec3/))
+        IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, out_cs_data(3:nxp-2,3:nyp-2,i), start=ibeg, count=icnt)
     END DO
 
     if (myid==0) print "(/' ',12('-'),'   Record ',I4,' to column averages')",nrec3
@@ -3068,7 +3087,7 @@ contains
     IF (cswrite .AND. nv3_user>0) THEN
         ! Test if variable is an output
         iret = nf90_inq_varid(ncid3,vname,VarID)
-        IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, xval(3:nxp-2,3:nyp-2), start=(/1,1,nrec3/))
+        IF (iret==NF90_NOERR) iret = nf90_put_var(ncid3, VarID, xval(3:nxp-2,3:nyp-2), start=ibeg, count=icnt)
     ENDIF
     !
     ! ******** scalar outputs ********
@@ -3311,7 +3330,7 @@ contains
         spec='aerosol'
     CASE('c')
         spec='cloud'
-    CASE('r','p')
+    CASE('r')
         spec='precp'
     CASE('i')
         spec='ice'

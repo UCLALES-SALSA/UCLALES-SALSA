@@ -22,8 +22,8 @@ module mpi_interface
   !
   !    nxg = nxpg-4
   !    nyg = nypg-4
-  !    xcomm, commxid - communicator for x side processors and rank wrt it
-  !    ycomm, commyid - communicator for y side processors and rank wrt it
+  !    xcomm - communicator for x side processors
+  !    ycomm - communicator for y side processors
   !    nxnzp = nx*nzp
   !    nynzp = ny*nzp
   !    wrxid, wryid, nxprocs,nyprocs:(wrxid,wryid)=myid 
@@ -32,12 +32,15 @@ module mpi_interface
   implicit none
 
   integer :: myid, pecount, nxpg, nypg, nxg, nyg, nxny
-  integer :: xcomm, ycomm,commxid,commyid, MY_CMPLX, MY_SIZE
+  integer :: xcomm, ycomm, MY_CMPLX, MY_SIZE
   integer :: nxnzp,nynzp
   integer :: wrxid, wryid, nxprocs, nyprocs
   integer, allocatable, dimension(:) :: xoffset, yoffset
 
   ! these are the parameters used in the alltoallw call in the fft
+
+  ! Parallel IO
+  INTEGER :: my_comm, my_mpi_info, xof, yof
 
 contains
   !
@@ -98,8 +101,6 @@ contains
     !
     wrxid = 0
     wryid = 0
-    commxid=0
-    commyid=0
 
     !
     ! there are two boundary points in each direction
@@ -121,8 +122,13 @@ contains
 
     xoffset = 0
     yoffset = 0
+    xof = 0
+    yof = 0
 
     nxny = (nxp-4)*(nyp-4)
+
+    my_comm = 0
+    my_mpi_info = 0
 
     if(nxp.lt.5) then
        print *, 'ABORT: X Horizontal domain size too small for ',nxprocs,    &

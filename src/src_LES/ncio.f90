@@ -1,7 +1,7 @@
 module ncio
 
   use netcdf
-  use mpi_interface, only : appl_abort, myid, pecount, wrxid, wryid
+  use mpi_interface, only : appl_abort, myid, pecount, wrxid, wryid, my_comm, my_mpi_info
 
   implicit none
   private
@@ -22,31 +22,59 @@ contains
     integer, intent(out)            :: nrec
     real, intent (in)               :: time
     character (len=80), intent (in) :: fname, ename
-    logical, optional, intent(in) :: par
+    logical, optional, intent(inout) :: par
 
     real, allocatable :: xtimes(:)
 
     character (len=8)  :: date
     character (len=88) :: lfname
     integer :: iret, ncall, VarID, RecordDimID
-    logical :: exans, parallel
+    logical :: exans, parallel, pnetcdf
 
-    ! Produce output from each PU (column statistics and analysis files when parallel jobs)
+    ! Cross sections, column statistics and analysis files when parallel job:
+    ! use parallel IO if requested and available, otherwise produce output from each PU
     parallel = pecount > 1
-    IF (PRESENT(par)) parallel = par .AND. pecount > 1
+    pnetcdf = .false.
+    IF (PRESENT(par) .AND. pecount > 1) THEN
+        parallel = par
+        pnetcdf = par
+    ENDIF
 
-    if (parallel) then
-       write(lfname,'(a,a1,i4.4,i4.4,a3)') trim(fname),'.',wrxid,wryid,'.nc'
-    else
-       write(lfname,'(a,a3)') trim(fname),'.nc'
-    end if
-
-    inquire(file=trim(lfname),exist=exans)
+    ! Open or create file
+    if (pnetcdf) then
+        ! Requested parallel output, so try if parallel IO is available
+        write(lfname,'(a,a3)') trim(fname),'.nc'
+        inquire(file=trim(lfname),exist=exans)
+        if (exans) then
+            iret = nf90_open_par (lfname, NF90_WRITE, my_comm, my_mpi_info, ncid)
+        else
+            iret = nf90_create_par(lfname, NF90_NETCDF4, my_comm, my_mpi_info, ncid)
+        endif
+        ! Sequential IO if parallel is not working
+        pnetcdf = (iret == NF90_NOERR)
+        if (iret /= NF90_NOERR .and. myid==0) &
+            print *, "      parallel IO failed: ", trim(nf90_strerror(iret))
+    endif
+    if (.not.pnetcdf) then
+        ! Sequential IO
+        if (parallel) then
+            write(lfname,'(a,a1,i4.4,i4.4,a3)') trim(fname),'.',wrxid,wryid,'.nc'
+        else
+            write(lfname,'(a,a3)') trim(fname),'.nc'
+        end if
+        inquire(file=trim(lfname),exist=exans)
+        if (exans) then
+            iret = nf90_open (trim(lfname), NF90_WRITE, ncid)
+        else
+            iret = nf90_create(lfname,NF90_SHARE,ncid)
+        endif
+    endif
+    ! Output
+    IF (PRESENT(par)) par=pnetcdf
 
     ncall = 0
     if (.not.exans) then
        call date_and_time(date)
-       iret = nf90_create(lfname,NF90_SHARE,ncid)
        if (len_trim(ename)>0) iret = nf90_put_att(ncid,NF90_GLOBAL,'title',ename)
        iret = nf90_put_att(ncid,NF90_GLOBAL,'history','Created on '//date)
        iret = nf90_put_att(ncid, NF90_GLOBAL, 'Source','UCLALES-SALSA')
@@ -56,7 +84,6 @@ contains
        iret = nf90_put_att(ncid, NF90_GLOBAL, 'PROCID',myid)
        iret = nf90_put_att(ncid, NF90_GLOBAL, 'IO_version',1.2)
     else
-       iret = nf90_open (trim(lfname), NF90_WRITE, ncid)
        iret = nf90_inquire(ncid, unlimitedDimId = RecordDimID)
        iret = nf90_inquire_dimension(ncid, RecordDimID, len=nrec)
        iret = nf90_inq_varid(ncid,'time',VarID)
@@ -84,18 +111,19 @@ contains
   ! precipitation particles.
   !
   subroutine define_nc(ncID, nRec, nVar, sx, n1, n2, n3, &
-                       n1a, n2ab, nprc, nsnw, nchist, nihist, nwhist)
+                       n1a, n2ab, nprc, nsnw, nchist, nihist, nwhist, defl)
 
     integer, intent (in)           :: nVar, ncID
     integer, intent (inout)        :: nRec
     character (len=7), intent (in) :: sx(nVar)
     integer, optional, intent (in) :: n1, n2, n3,            &
                                       n1a,n2ab,nprc,nsnw, &
-                                      nchist,nihist,nwhist
+                                      nchist,nihist,nwhist, defl
 
     integer, save :: timeID=0, ztID=0, zmID=0, xtID=0, xmID=0, ytID=0, ymID=0,&
          dim_mttt(4) = 0, dim_tmtt(4) = 0, dim_ttmt(4) = 0, dim_tttt(4) = 0  ,&
          dim_tt(2)  = 0, dim_mt(2)  = 0
+    integer :: dlvl
 
     ! Juha: added
     INTEGER, SAVE :: aeaID=0, aebID=0, prcID=0, snowID=0, hcID=0, hiID=0, hwID=0,        &
@@ -107,6 +135,7 @@ contains
 
     character (len=7) :: xnm
     integer :: iret, n, VarID, dims
+    logical :: is_independent
 
     if (nRec == 0) then
        iret = nf90_def_dim(ncID, 'time', NF90_UNLIMITED, timeID)
@@ -171,14 +200,22 @@ contains
        ! Column statistics
        dim_ttt = (/xtID,ytID,timeID/)
 
+       ! The deflate parameter: if non-zero, then must be between 1 and 9
+       dlvl=0
+       if (present(defl)) dlvl=max(0,min(defl,9))
+
        do n=1,nVar
+          is_independent = .TRUE. ! If each PU has independent data
           select case(trim(ncinfo(2,sx(n),dimensions=dims)))
           case ('time')
              iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,timeID,VarID)
+             is_independent = .FALSE.
           case ('zt')
              iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,ztID    ,VarID)
+             is_independent = .FALSE.
           case ('zm')
              iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,zmID    ,VarID)
+             is_independent = .FALSE.
           case ('xt')
              iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,xtID    ,VarID)
           case ('xm')
@@ -189,79 +226,88 @@ contains
              iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,ymID    ,VarID)
           case ('B_Rd12a')
              iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,aeaID   ,VarID)
+             is_independent = .FALSE.
           case ('B_Rd2ab')
              iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,aebID   ,VarID)
+             is_independent = .FALSE.
           case ('B_Rwprc')
              iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,prcID   ,VarID)
+             is_independent = .FALSE.
           case ('B_Rwsnw')
              iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,snowID   ,VarID)
+             is_independent = .FALSE.
           CASE ('hcr')
              iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,hcID    ,VarID)
+             is_independent = .FALSE.
           CASE ('hir')
              iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,hiID    ,VarID)
+             is_independent = .FALSE.
           CASE ('hwm')
              iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,hwID    ,VarID)
+             is_independent = .FALSE.
           case ('ttttaea')
-             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttttaea,VarID)
+             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttttaea,VarID, deflate_level=dlvl)
           case ('ttttaeb')
-             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttttaeb,VarID)
+             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttttaeb,VarID, deflate_level=dlvl)
           case ('ttttprc')
-             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttttprc,VarID)
+             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttttprc,VarID, deflate_level=dlvl)
           case ('ttttsnw')
-             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttttsnw,VarID)
+             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttttsnw,VarID, deflate_level=dlvl)
           case ('tttzhct')
-             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tttzhct,VarID)
+             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tttzhct,VarID, deflate_level=dlvl)
           case ('tttzhit')
-             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tttzhit,VarID)
+             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tttzhit,VarID, deflate_level=dlvl)
           case ('ttthw')
-             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttthw,VarID)
+             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttthw,VarID, deflate_level=dlvl)
           case ('tttzhw')
-             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tttzhw,VarID)
+             iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tttzhw,VarID, deflate_level=dlvl)
           ! ---
           case ('tttt')
              if (dims == 3) then
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tttt,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tttt,VarID, deflate_level=dlvl)
              ELSEIF (dims == 2) then
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttt,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttt,VarID, deflate_level=dlvl)
              elseif (dims == 1) then
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tt,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tt,VarID, deflate_level=dlvl)
              else
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,timeID,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,timeID,VarID, deflate_level=dlvl)
              end if
           case ('mttt')
              if (dims == 3) then
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_mttt,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_mttt,VarID, deflate_level=dlvl)
              else
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_mt,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_mt,VarID, deflate_level=dlvl)
              end if
           case ('tmtt')
              if (dims == 3) then
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tmtt,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tmtt,VarID, deflate_level=dlvl)
              else
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tt,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_tt,VarID, deflate_level=dlvl)
              end if
           case ('ttmt')
              if (dims == 3) then
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttmt,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttmt,VarID, deflate_level=dlvl)
              ELSEif (dims == 2) then
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttt,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttt,VarID, deflate_level=dlvl)
              else
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_mt,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_mt,VarID, deflate_level=dlvl)
              end if
           case ('ttztaea')
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttztaea,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttztaea,VarID, deflate_level=dlvl)
           case ('ttztaeb')
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttztaeb,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttztaeb,VarID, deflate_level=dlvl)
           case ('ttztprc')
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttztprc,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttztprc,VarID, deflate_level=dlvl)
           case ('ttztsnw')
-                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttztsnw,VarID)
+                iret=nf90_def_var(ncID,sx(n),NF90_FLOAT,dim_ttztsnw,VarID, deflate_level=dlvl)
           case default
              if (myid == 0) print *, '  ABORTING: NCIO: Bad dimensional information ',trim(ncinfo(2,sx(n),dimensions=dims))
              call appl_abort(0)
           end select
           iret=nf90_put_att(ncID,VarID,'longname',ncinfo(0,sx(n),dimensions=dims))
           iret=nf90_put_att(ncID,VarID,'units'   ,ncinfo(1,sx(n),dimensions=dims))
+          ! Mandatory for parallel writes to compressed datasets in HDF5
+          if (dlvl>0 .and. is_independent) iret=nf90_var_par_access(ncid, varid, NF90_COLLECTIVE)
        end do
        iret  = nf90_enddef(ncID)
        iret  = nf90_sync(ncID)
@@ -1257,8 +1303,8 @@ contains
         pros='sedimentation'
     ELSEIF ('diag_'==short_name(1:5) .OR. 'cdia_'==short_name(1:5)) THEN
         pros='diagnostics'
-    ELSEIF ('advf_'==short_name(1:5)) THEN
-        pros='advection'
+    ELSEIF ('advt_'==short_name(1:5)) THEN
+        pros='advf and diff'
     ELSEIF ('srfc_'==short_name(1:5)) THEN
         pros='surface'
     ELSEIF ('diff_'==short_name(1:5)) THEN
@@ -1456,7 +1502,7 @@ contains
             phase=TRIM(tmp)//' aerosol'
         CASE('c')
             phase=TRIM(tmp)//' cloud'
-        CASE('r','p')
+        CASE('r')
             phase=TRIM(tmp)//' rain'
         CASE('i')
             phase=TRIM(tmp)//' ice'

@@ -30,7 +30,7 @@
 !  Copyright 2010-2011 Chiel van Heerwaarden and Thijs Heus
 !> All kinds of auxilarily functions and variables for
 module modcross
-  use grid, only : maxn_list
+  use grid, only : maxn_list, parallel, defl_level
   implicit none
   ! NAMELIST inputs
   logical, public :: lcross = .false., lxy = .false., lxz = .false., lyz = .false.
@@ -40,12 +40,13 @@ module modcross
   PRIVATE
   integer, SAVE :: icross, jcross, kcross(10), nkcross, ncrossvars
   integer, SAVE :: nccrossxzid, nccrossyzid, nccrossxyid, nccrossrec
+  integer, SAVE :: ix, iy
 
   PUBLIC  triggercross, initcross, close_cross
 contains
 
   subroutine initcross(rtimee, expname)
-    USE mpi_interface, ONLY : myid
+    USE mpi_interface, ONLY : myid, nxg, nyg
     use ncio, only : open_nc
     use grid, only : nzp, nxp, nyp, zt, xt, yt, xm, ym
     real, intent(in) :: rtimee
@@ -96,9 +97,13 @@ contains
         ENDIF
         fname = trim(expname)//'.xy'
         if(myid==0) print "('   Initializing: ',A20,'  N=',I3)", fname, ncrossvars
-        call open_nc(fname, title, rtimee, nccrossxyid, nccrossrec)
+        call open_nc(fname, title, rtimee, nccrossxyid, nccrossrec, parallel)
         ! Dimensions: xt, yt (and zt=zcross)
-        CALL define_nc(nccrossxyid, nccrossrec, nkcross, nxp-4, nyp-4)
+        IF (parallel) THEN
+            CALL define_nc(nccrossxyid, nccrossrec, nkcross, nxg, nyg)
+        ELSE
+            CALL define_nc(nccrossxyid, nccrossrec, nkcross, nxp-4, nyp-4)
+        ENDIF
       ELSE
         lxy = .FALSE.
       end if
@@ -116,9 +121,13 @@ contains
         fname = trim(expname)//'.xz'
         WRITE(title,'("xz cross sections at y=",i5," m")') nint(yt(j))
         if(myid==0) print "('   Initializing: ',A20,'  N=',I3)", fname, ncrossvars
-        call open_nc(fname, title, rtimee, nccrossxzid, nccrossrec)
+        call open_nc(fname, title, rtimee, nccrossxzid, nccrossrec, parallel)
         ! Dimensions: zt, xt
-        CALL define_nc(nccrossxzid, nccrossrec, nzp, nxp-4, 0)
+        IF (parallel) THEN
+            CALL define_nc(nccrossxzid, nccrossrec, nzp, nxg, 0)
+        else
+            CALL define_nc(nccrossxzid, nccrossrec, nzp, nxp-4, 0)
+        endif
       end if
     end if
 
@@ -134,9 +143,13 @@ contains
         fname = trim(expname)//'.yz'
         WRITE(title,'("yz cross sections at x=",i5," m")') nint(xt(i))
         if(myid==0) print "('   Initializing: ',A20,'  N=',I3)", fname, ncrossvars
-        call open_nc(fname, title, rtimee, nccrossyzid, nccrossrec)
+        call open_nc(fname, title, rtimee, nccrossyzid, nccrossrec, parallel)
         ! Dimensions: zt, yt
-        CALL define_nc(nccrossyzid, nccrossrec, nzp, 0, nyp-4)
+        IF (parallel) THEN
+            CALL define_nc(nccrossyzid, nccrossrec, nzp, 0, nyg)
+        else
+            CALL define_nc(nccrossyzid, nccrossrec, nzp, 0, nyp-4)
+        endif
       end if
     end if
 
@@ -149,17 +162,24 @@ contains
 
 
   SUBROUTINE define_nc(ncID, nRec, n1, n2, n3)
-    USE mpi_interface, ONLY : myid, appl_abort
+    USE mpi_interface, ONLY : myid, appl_abort, xof, yof
     USE ncio, ONLY : ncinfo
     use grid, only : nzp, nxp, nyp, zt, xt, yt
-    USE netcdf, ONLY : nf90_def_dim, nf90_def_var, nf90_put_att, nf90_enddef, &
-        nf90_sync, nf90_inquire_variable, nf90_inquire, nf90_float, nf90_unlimited, &
-        nf90_inq_varid, nf90_put_var
+    USE netcdf
     integer, intent(in) :: ncID, nRec, n1, n2, n3
     INTEGER :: timeID, ztID, xtID, ytID, ids(4), VarID, iret
     INTEGER :: i, n
     character(len=7) :: name
     character (len=80) :: longname, units
+    !
+    if (parallel) then
+        ! Parallel access
+        ix=1+xof
+        iy=1+yof
+    else
+        ix=1
+        iy=1
+    endif
     !
     IF (nRec==0) THEN
         ! Dimensions (time and x-y, x-z or y-z)
@@ -202,29 +222,33 @@ contains
           name=crossvars(i)
           longname=ncinfo(0,name,dimensions=3)
           units=ncinfo(1,name,dimensions=3)
-          iret=nf90_def_var(ncID,name,NF90_FLOAT,ids(1:n),VarID)
+          iret=nf90_def_var(ncID,name,NF90_FLOAT,ids(1:n),VarID, deflate_level=defl_level)
           iret=nf90_put_att(ncID,VarID,'longname',longname)
           iret=nf90_put_att(ncID,VarID,'units',units)
+          ! Mandatory for parallel writes to compressed datasets in HDF5
+          if (defl_level>0) iret=nf90_var_par_access(ncID, VarID, NF90_COLLECTIVE)
         ENDDO
         !
         ! Done defining
         iret  = nf90_enddef(ncID)
         !
         ! Put dimensions
-        IF (n1==nzp) THEN
+        if (.not. parallel .or. (parallel .and. myid==0)) then
+          IF (n1==nzp) THEN
             iret = nf90_inq_varid(ncID, 'zt',VarID)
             iret = nf90_put_var(ncID, VarID, zt)
-        ELSEIF (n1==nkcross) THEN
+          ELSEIF (n1==nkcross) THEN
             iret = nf90_inq_varid(ncID, 'zt',VarID)
             iret = nf90_put_var(ncID, VarID, zcross(1:nkcross))
+          ENDIF
         ENDIF
         IF (n2>0) THEN
             iret = nf90_inq_varid(ncID, 'xt',VarID)
-            iret = nf90_put_var(ncID, VarID, xt(3:nxp-2))
+            iret = nf90_put_var(ncID, VarID, xt(3:nxp-2), start=(/ix/), count=(/nxp-4/))
         ENDIF
         IF (n3>0) THEN
             iret = nf90_inq_varid(ncID, 'yt',VarID)
-            iret = nf90_put_var(ncID, VarID, yt(3:nyp-2))
+            iret = nf90_put_var(ncID, VarID, yt(3:nyp-2), start=(/iy/), count=(/nyp-4/))
         ENDIF
         !
         iret  = nf90_sync(ncID)
@@ -269,17 +293,19 @@ contains
     LOGICAL :: fail, mask(nzp,nxp,nyp)
 
     ! Time
-    if (lxy) then
+    if (.not. parallel .or. (parallel .and. myid==0)) then
+      if (lxy) then
         iret = nf90_inq_varid(nccrossxyid, 'time',VarID)
         iret = nf90_put_var(nccrossxyid, VarID, rtimee, start=(/nccrossrec/))
-    end if
-    if (lxz) then
+      end if
+      if (lxz) then
         iret = nf90_inq_varid(nccrossxzid, 'time',VarID)
         iret = nf90_put_var(nccrossxzid, VarID, rtimee, start=(/nccrossrec/))
-    end if
-    if (lyz) then
+      end if
+      if (lyz) then
         iret = nf90_inq_varid(nccrossyzid, 'time',VarID)
         iret = nf90_put_var(nccrossyzid, VarID, rtimee, start=(/nccrossrec/))
+      end if
     end if
 
     do n = 1, ncrossvars
@@ -394,7 +420,7 @@ contains
             interp = SUM(a_nprecpp,DIM=4)
             call writecross_3D(crossvars(n), interp)
         ENDIF
-      case('rr','r')
+      case('rr')
         IF (level<4) THEN
             call writecross_3D(crossvars(n), a_rpp)
         ELSE
@@ -505,14 +531,16 @@ contains
     ! XZ crosssection
     if (lxz) then
         iret = nf90_inq_varid(nccrossxzid, trim(crossname),VarID)
-        iret = nf90_put_var(nccrossxzid, VarID, am(:,3:nxp-2,jcross), start=(/1,1,nccrossrec/))
+        iret = nf90_put_var(nccrossxzid, VarID, am(:,3:nxp-2,jcross), start=(/1,ix,nccrossrec/), &
+                           count=(/nzp,nxp-4,1/))
         iret = nf90_sync(nccrossxzid)
     end if
 
     ! YZ crosssection
     if (lyz) then
         iret = nf90_inq_varid(nccrossyzid, trim(crossname),VarID)
-        iret = nf90_put_var(nccrossyzid, VarID, am(:,icross,3:nyp-2), start=(/1,1,nccrossrec/))
+        iret = nf90_put_var(nccrossyzid, VarID, am(:,icross,3:nyp-2), start=(/1,iy,nccrossrec/), &
+                           count=(/nzp,nyp-4,1/))
         iret = nf90_sync(nccrossyzid)
     end if
 
@@ -522,11 +550,11 @@ contains
         if (nkcross>1) then
             do n=1,nkcross
                 iret = nf90_put_var(nccrossxyid, VarID, am(kcross(n),3:nxp-2,3:nyp-2), &
-                                    start=(/n,1,1,nccrossrec/), count=(/1,nxp-4,nyp-4,1/))
+                                    start=(/n,ix,iy,nccrossrec/), count=(/1,nxp-4,nyp-4,1/))
             end do
         else
             iret = nf90_put_var(nccrossxyid, VarID, am(kcross(1),3:nxp-2,3:nyp-2), &
-                                start=(/1,1,nccrossrec/))
+                                start=(/ix,iy,nccrossrec/), count=(/nxp-4,nyp-4,1/))
         end if
         iret = nf90_sync(nccrossxyid)
     end if

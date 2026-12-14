@@ -104,6 +104,9 @@ module grid
   INTEGER, PARAMETER :: maxn_list=100
   CHARACTER(len=7), dimension(maxn_list), SAVE :: anl_include='       ', anl_exclude='       '
   CHARACTER(len=7), dimension(maxn_list), SAVE :: out_an_list='       ', user_an_list='       '
+  ! Parallel IO for analysis, cross section and column outputs
+  logical :: parallel = .TRUE.
+  integer :: defl_level = 5 ! Analysis output deflate level (0-9)
 
   !----------------------------------------------------------------------
   ! Internal parameters
@@ -607,8 +610,7 @@ contains
   !
   subroutine define_grid
 
-    use mpi_interface, only: xoffset, yoffset, wrxid, wryid, nxg, nyg,   &
-         appl_abort, myid
+    use mpi_interface, only: xof, yof, nxg, nyg, appl_abort, myid
 
     integer :: i,j,k,kmax,nchby,nz
     real    :: dzrfm,dz,zb,dzmin
@@ -635,7 +637,7 @@ contains
     ! define xm array for grid 1 from deltax
     !
     allocate (xm(nxp))
-    xm(1)=-float(max(nxg+2,1))*.5*deltax+xoffset(wrxid)*deltax
+    xm(1)=-float(max(nxg+2,1))*.5*deltax+xof*deltax
     do i=2,nxp
        xm(i)=xm(i-1)+deltax
     end do
@@ -643,7 +645,7 @@ contains
     ! define ym array for grid 1 from deltay
     !
     allocate (ym(nyp))
-    ym(1)=-float(max(nyg+2,1))*.5*deltay+yoffset(wryid)*deltay
+    ym(1)=-float(max(nyg+2,1))*.5*deltay+yof*deltay
     do j=2,nyp
        ym(j)=ym(j-1)+deltay
     end do
@@ -798,7 +800,7 @@ contains
   !
   subroutine init_anal(time)
 
-    use mpi_interface, only :myid
+    use mpi_interface, only :myid, nxg, nyg
     USE mo_submctl, ONLY : fn1a,fn2a
     IMPLICIT NONE
     real, intent (in) :: time
@@ -939,13 +941,22 @@ contains
     fname =  trim(filprf)
     if(myid == 0) print                                                  &
             "(//' ',49('-')/,' ',/,'   Initializing: ',A26,'  N=',I3)",trim(fname),COUNT(btot)
-    call open_nc( fname, expnme, time, ncid0, nrec0)
+    call open_nc( fname, expnme, time, ncid0, nrec0, parallel)
 
     IF (level < 4 .OR. .NOT. lbinanl) THEN
+     if (parallel) then
+       call define_nc( ncid0, nrec0, nvar0, sanal, n1=nzp, n2=nxg, n3=nyg, defl=defl_level)
+     else
        call define_nc( ncid0, nrec0, nvar0, sanal, n1=nzp, n2=nxp-4, n3=nyp-4)
+     endif
     ELSE IF (lbinanl) THEN
+     if (parallel) then
+       call define_nc( ncid0, nrec0, nvar0, sanal, n1=nzp, n2=nxg, n3=nyg,  &
+                       n1a=fn1a, n2ab=fn2a-fn1a, nprc=nprc, nsnw=nsnw, defl=defl_level )
+     else
        call define_nc( ncid0, nrec0, nvar0, sanal, n1=nzp, n2=nxp-4, n3=nyp-4,  &
                        n1a=fn1a, n2ab=fn2a-fn1a, nprc=nprc, nsnw=nsnw )
+     endif
     END IF
     if (myid == 0) print *,'   ...starting record: ', nrec0
 
@@ -972,7 +983,7 @@ contains
   !
   subroutine write_anal(time)
     use netcdf
-    use mpi_interface, only : myid, appl_abort
+    use mpi_interface, only : myid, appl_abort, xof, yof
     USE mo_submctl, ONLY : in2a,fn2a,in2b,fn2b,fnp2a,inp2b,fnp2b, &
                                aerobins, precpbins, snowbins, &
                                nlim, prlim, &
@@ -996,41 +1007,51 @@ contains
     ibeg = (/1, 1, 1, nrec0/)
     ibegsd = (/1, 1, 1, 1, nrec0/)
 
+    if  (parallel) then
+        ! Parallel access
+        ibeg = (/1, 1+xof, 1+yof, nrec0/)
+        ibegsd = (/1, 1+xof, 1+yof, 1, nrec0/)
+    endif
+
     i1 = 3
     i2 = nxp-2
     j1 = 3
     j2 = nyp-2
 
-    iret = nf90_inq_varid(ncid0, 'time', VarID)
-    iret = nf90_put_var(ncid0, VarID, time, start=(/nrec0/))
+    if (.not. parallel .or. (parallel .and. myid==0)) then
+       iret = nf90_inq_varid(ncid0, 'time', VarID)
+       iret = nf90_put_var(ncid0, VarID, time, start=(/nrec0/))
+    endif
 
     ! Dimensions
     if (nrec0 == 1) then
-       iret = nf90_inq_varid(ncid0, 'zt', VarID)
-       iret = nf90_put_var(ncid0, VarID, zt, start = (/nrec0/))
-       iret = nf90_inq_varid(ncid0, 'zm', VarID)
-       iret = nf90_put_var(ncid0, VarID, zm, start = (/nrec0/))
+       if (.not. parallel .or. (parallel .and. myid==0)) then
+          iret = nf90_inq_varid(ncid0, 'zt', VarID)
+          iret = nf90_put_var(ncid0, VarID, zt)
+          iret = nf90_inq_varid(ncid0, 'zm', VarID)
+          iret = nf90_put_var(ncid0, VarID, zm)
+       endif
        iret = nf90_inq_varid(ncid0, 'xt', VarID)
-       iret = nf90_put_var(ncid0, VarID, xt(i1:i2), start = (/nrec0/))
+       iret = nf90_put_var(ncid0, VarID, xt(i1:i2), start=(/ibeg(2)/), count=(/icnt(2)/))
        iret = nf90_inq_varid(ncid0, 'xm', VarID)
-       iret = nf90_put_var(ncid0, VarID, xm(i1:i2), start = (/nrec0/))
+       iret = nf90_put_var(ncid0, VarID, xm(i1:i2), start=(/ibeg(2)/), count=(/icnt(2)/))
        iret = nf90_inq_varid(ncid0, 'yt', VarID)
-       iret = nf90_put_var(ncid0, VarID, yt(j1:j2), start = (/nrec0/))
+       iret = nf90_put_var(ncid0, VarID, yt(j1:j2), start=(/ibeg(3)/), count=(/icnt(3)/))
        iret = nf90_inq_varid(ncid0, 'ym', VarID)
-       iret = nf90_put_var(ncid0, VarID, ym(j1:j2), start = (/nrec0/))
+       iret = nf90_put_var(ncid0, VarID, ym(j1:j2), start=(/ibeg(3)/), count=(/icnt(3)/))
 
-       IF (level >= 4) THEN
+       IF (level >= 4 .and. (.not. parallel .or. (parallel .and. myid==0))) THEN
           iret = nf90_inq_varid(ncid0,'B_Rd12a', VarID)
-          IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0, VarID, aerobins(1:fn2a), start = (/nrec0/))
+          IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0, VarID, aerobins(1:fn2a), count=(/fn2a/))
 
           iret = nf90_inq_varid(ncid0,'B_Rd2ab', VarID)
-          IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0,VarID, aerobins(in2a:fn2a), start = (/nrec0/))
+          IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0,VarID, aerobins(in2a:fn2a), count=(/fn2b-fn2a/))
 
           iret = nf90_inq_varid(ncid0,'B_Rwprc', VarID)
-          IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0,VarID, precpbins(1:nprc), start = (/nrec0/))
+          IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0,VarID, precpbins(1:nprc), count=(/nprc/))
 
           iret = nf90_inq_varid(ncid0,'B_Rwsnw', VarID)
-          IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0,VarID, snowbins(1:nsnw), start = (/nrec0/))
+          IF (iret==NF90_NOERR) iret = nf90_put_var(ncid0,VarID, snowbins(1:nsnw), count=(/nsnw/))
        END IF
     end if
 
@@ -1412,7 +1433,7 @@ contains
             spec='aerosol'
         CASE('c')
             spec='cloud'
-        CASE('r','p')
+        CASE('r')
             spec='precp'
         CASE('i')
             spec='ice'
@@ -1499,8 +1520,6 @@ contains
     write(10) a_ustar, a_tstar, a_rstar
 
     write(10) a_pexnr
-    write(10) a_press
-    write(10) a_theta
     write(10) a_edr
 
     write(10) a_up
@@ -1577,8 +1596,6 @@ contains
        read (10) a_ustar, a_tstar, a_rstar
 
        read (10) a_pexnr
-       read (10) a_press
-       read (10) a_theta
        read (10) a_edr
 
        read (10) a_up
